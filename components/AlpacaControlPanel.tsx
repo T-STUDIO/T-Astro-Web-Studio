@@ -256,6 +256,7 @@ interface PropertyItemProps {
 
 const PropertyItem: React.FC<PropertyItemProps> = ({ name, value, onUpdate, isLoading }) => {
     const displayValue = typeof value === 'number' && !Number.isInteger(value) ? value.toFixed(4) : String(value);
+    const isWritableBoolean = ['Connected', 'Tracking', 'CoolerOn'].includes(name);
     
     return (
         <div className="bg-slate-800/40 p-2 rounded border border-slate-800 flex flex-col gap-1 h-fit">
@@ -266,7 +267,7 @@ const PropertyItem: React.FC<PropertyItemProps> = ({ name, value, onUpdate, isLo
                 </span>
             </div>
             
-            {typeof value === 'boolean' && (
+            {typeof value === 'boolean' && isWritableBoolean && (
                 <div className="flex gap-1 mt-1">
                     <button 
                         onClick={() => onUpdate(name, true)}

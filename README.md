@@ -27,9 +27,13 @@ It also features bridging capabilities to convert INDI to Alpaca, as well as Alp
 
 Installers for Mac and Linux are provided. Simply run them to complete the installation.
 
+
 For Linux (all versions): install-linux.sh
 
 For Mac: install-mac.command
+
+For Windows: install-windows.bat
+
 
 Grant execution permissions to the file and double-click it to complete the process.
 

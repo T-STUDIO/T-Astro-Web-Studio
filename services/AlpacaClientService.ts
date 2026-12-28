@@ -226,7 +226,7 @@ export class AlpacaClientService {
         console.log(`[AlpacaClient] PUT ${targetUrl}`, params);
         
         const bodyParams = new URLSearchParams();
-        bodyParams.append('ClientID', '24233191433'); // Unique ID for this app
+        bodyParams.append('ClientID', '1001'); // Unique ID for this app
         bodyParams.append('ClientTransactionID', this.getNextId().toString());
         for (const [key, value] of Object.entries(params)) {
             let val = value;

@@ -23,6 +23,18 @@ This application includes WebSocket functionality and the ability to launch an I
 
 It also features bridging capabilities to convert INDI to Alpaca, as well as Alpaca client functionality.
 
+**Install:**
+
+Installers for Mac and Linux are provided. Simply run them to complete the installation.
+
+For Linux (all versions): install-linux.sh
+
+For Mac: install-mac.command
+
+Grant execution permissions to the file and double-click it to complete the process.
+
+Only follow the manual installation steps below if the above method does not work.
+
 **Prerequisites:**  Node.js(V20<)
 
 1. Install dependencies:`npm install`

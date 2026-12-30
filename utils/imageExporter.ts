@@ -9,6 +9,34 @@ const padString = (str: string, length: number = 80): string => {
     return str.padEnd(length, ' ');
 };
 
+export interface HistogramExportParams {
+    blackPoint: number;
+    whitePoint: number;
+    midPoint: number;
+    colorBalance?: { r: number; g: number; b: number };
+}
+
+export interface RawExportData {
+    ch0: Float32Array;
+    ch1: Float32Array | null;
+    ch2: Float32Array | null;
+    width: number;
+    height: number;
+    bitpix: number;
+    bpp?: number;
+    isRGB: boolean;
+    minVal?: number;
+    maxVal?: number;
+}
+
+interface FitsHeaderOptions {
+    bitpix?: number;
+    isRGB?: boolean;
+    bzero?: number;
+    bscale?: number;
+    histogram?: HistogramExportParams | null;
+}
+
 /**
  * FITSヘッダーの生成 (FITS規格および天文標準に準拠)
  */
@@ -18,16 +46,31 @@ const createFitsHeader = (
     wcs?: CalibrationData | null, 
     location?: LocationData | null, 
     flipY: boolean = false,
-    mountPosition?: { ra: number, dec: number } | null
+    mountPosition?: { ra: number, dec: number } | null,
+    fitsOptions?: FitsHeaderOptions
 ): string => {
+    const bitpix = fitsOptions?.bitpix ?? 8;
+    const isRGB = fitsOptions?.isRGB ?? true;
+    const bitpixComment = bitpix === 8
+        ? "Character or unsigned binary integer"
+        : (bitpix === 16 ? "16-bit integer" : (bitpix === 32 ? "32-bit integer" : "32-bit IEEE floating point"));
+
     const cards: string[] = [];
     cards.push(padString("SIMPLE  =                    T / Standard FITS format"));
-    cards.push(padString("BITPIX  =                    8 / Character or unsigned binary integer"));
-    cards.push(padString("NAXIS   =                    3 / Number of dimensions"));
+    cards.push(padString(`BITPIX  = ${bitpix.toString().padStart(20, ' ')} / ${bitpixComment}`));
+    cards.push(padString(`NAXIS   = ${(isRGB ? 3 : 2).toString().padStart(20, ' ')} / Number of dimensions`));
     cards.push(padString(`NAXIS1  =                 ${width.toString().padStart(4, ' ')} / Image width`));
     cards.push(padString(`NAXIS2  =                 ${height.toString().padStart(4, ' ')} / Image height`));
-    cards.push(padString("NAXIS3  =                    3 / RGB planes"));
+    if (isRGB) {
+        cards.push(padString("NAXIS3  =                    3 / RGB planes"));
+    }
     cards.push(padString("EXTEND  =                    T / Extensions are permitted"));
+    if (fitsOptions?.bscale !== undefined) {
+        cards.push(padString(`BSCALE  = ${fitsOptions.bscale.toString().padStart(20, ' ')} / Scaling factor`));
+    }
+    if (fitsOptions?.bzero !== undefined) {
+        cards.push(padString(`BZERO   = ${fitsOptions.bzero.toString().padStart(20, ' ')} / Offset value`));
+    }
 
     // Base coordinates determination (Degrees)
     let baseRa: number | null = null;
@@ -106,6 +149,18 @@ const createFitsHeader = (
         }
     }
 
+    if (fitsOptions?.histogram) {
+        const h = fitsOptions.histogram;
+        cards.push(padString(`HISTBLK = ${Number(h.blackPoint).toFixed(2).padStart(20, ' ')} / Histogram black point`));
+        cards.push(padString(`HISTWHT = ${Number(h.whitePoint).toFixed(2).padStart(20, ' ')} / Histogram white point`));
+        cards.push(padString(`HISTGAM = ${Number(h.midPoint).toFixed(4).padStart(20, ' ')} / Histogram gamma`));
+        if (h.colorBalance) {
+            cards.push(padString(`COLBALR = ${Number(h.colorBalance.r).toFixed(2).padStart(20, ' ')} / Color balance R`));
+            cards.push(padString(`COLBALG = ${Number(h.colorBalance.g).toFixed(2).padStart(20, ' ')} / Color balance G`));
+            cards.push(padString(`COLBALB = ${Number(h.colorBalance.b).toFixed(2).padStart(20, ' ')} / Color balance B`));
+        }
+    }
+
     cards.push(padString("SOFTWARE= 'T-Astro Web Studio' / Application Name"));
     cards.push(padString(`DATE    = '${new Date().toISOString().slice(0, 19)}' / File creation date`));
     cards.push(padString("END"));
@@ -118,7 +173,83 @@ const createFitsHeader = (
     return headerStr;
 };
 
-export const exportFITS = async (canvas: HTMLCanvasElement, wcs?: CalibrationData | null, location?: LocationData | null, mountPosition?: { ra: number, dec: number } | null): Promise<Blob> => {
+export const exportFITS = async (
+    canvas: HTMLCanvasElement,
+    wcs?: CalibrationData | null,
+    location?: LocationData | null,
+    mountPosition?: { ra: number, dec: number } | null,
+    rawData?: RawExportData | null,
+    histogram?: HistogramExportParams | null
+): Promise<Blob> => {
+    const headerEncoder = new TextEncoder();
+
+    if (rawData && rawData.ch0 && rawData.ch0.length === rawData.width * rawData.height) {
+        const width = rawData.width;
+        const height = rawData.height;
+        const planeSize = width * height;
+        const isRGB = !!(rawData.isRGB && rawData.ch1 && rawData.ch2);
+        const numPlanes = isRGB ? 3 : 1;
+        const bitpix = (rawData.bitpix === 8 || rawData.bitpix === 16 || rawData.bitpix === 32 || rawData.bitpix === -32)
+            ? rawData.bitpix
+            : (rawData.bpp && rawData.bpp <= 8 ? 8 : (rawData.bpp === 32 ? 32 : 16));
+
+        let minVal = rawData.minVal;
+        if (minVal === undefined || !isFinite(minVal)) {
+            minVal = Infinity;
+            for (let i = 0; i < planeSize; i++) {
+                const v = rawData.ch0[i];
+                if (v < minVal) minVal = v;
+            }
+        }
+        const bscale = bitpix === 16 ? 1 : undefined;
+        const bzero = bitpix === 16 ? (minVal < 0 ? 0 : 32768) : undefined;
+
+        const headerStr = createFitsHeader(width, height, wcs, location, true, mountPosition, {
+            bitpix,
+            isRGB,
+            bscale,
+            bzero,
+            histogram: histogram ?? null
+        });
+        const headerBytes = headerEncoder.encode(headerStr);
+
+        const bytesPerSample = bitpix === 8 ? 1 : (bitpix === 16 ? 2 : 4);
+        const dataBuffer = new ArrayBuffer(planeSize * numPlanes * bytesPerSample);
+        const dataBytes = new Uint8Array(dataBuffer);
+        const view = new DataView(dataBuffer);
+        const channels: Float32Array[] = isRGB ? [rawData.ch0, rawData.ch1!, rawData.ch2!] : [rawData.ch0];
+
+        // FITS stores Y-axis bottom-up (Standard requirement)
+        for (let c = 0; c < numPlanes; c++) {
+            const ch = channels[c];
+            const planePixelOffset = c * planeSize;
+            for (let y = 0; y < height; y++) {
+                const srcRow = y * width;
+                const fitsRow = (height - 1 - y) * width;
+                for (let x = 0; x < width; x++) {
+                    const v = ch[srcRow + x];
+                    const dstIdx = planePixelOffset + fitsRow + x;
+                    if (bitpix === 8) {
+                        dataBytes[dstIdx] = Math.max(0, Math.min(255, Math.round(v)));
+                    } else if (bitpix === 16) {
+                        const offsetVal = Math.round(v - (bzero ?? 0));
+                        view.setInt16(dstIdx * 2, Math.max(-32768, Math.min(32767, offsetVal)), false);
+                    } else if (bitpix === 32) {
+                        view.setInt32(dstIdx * 4, Math.max(-2147483648, Math.min(2147483647, Math.round(v))), false);
+                    } else {
+                        view.setFloat32(dstIdx * 4, v, false);
+                    }
+                }
+            }
+        }
+
+        const dataLen = dataBytes.length;
+        const padding = (2880 - (dataLen % 2880)) % 2880;
+        const parts = [headerBytes, dataBytes];
+        if (padding > 0) parts.push(new Uint8Array(padding));
+        return new Blob(parts, { type: 'application/fits' });
+    }
+
     const width = canvas.width;
     const height = canvas.height;
     const ctx = canvas.getContext('2d');
@@ -126,8 +257,11 @@ export const exportFITS = async (canvas: HTMLCanvasElement, wcs?: CalibrationDat
     const imgData = ctx.getImageData(0,0, width, height);
     const data = imgData.data;
 
-    const headerStr = createFitsHeader(width, height, wcs, location, true, mountPosition);
-    const headerEncoder = new TextEncoder();
+    const headerStr = createFitsHeader(width, height, wcs, location, true, mountPosition, {
+        bitpix: 8,
+        isRGB: true,
+        histogram: histogram ?? null
+    });
     const headerBytes = headerEncoder.encode(headerStr);
     
     const planeSize = width * height;
@@ -164,7 +298,158 @@ const writeIFD = (view: DataView, offset: number, tag: number, type: number, cou
 /**
  * TIFFの保存 (ASTROTIFF推奨形式に準拠)
  */
-export const exportTIFF = async (canvas: HTMLCanvasElement, wcs?: CalibrationData | null, location?: LocationData | null, mountPosition?: { ra: number, dec: number } | null): Promise<Blob> => {
+export const exportTIFF = async (
+    canvas: HTMLCanvasElement,
+    wcs?: CalibrationData | null,
+    location?: LocationData | null,
+    mountPosition?: { ra: number, dec: number } | null,
+    rawData?: RawExportData | null,
+    histogram?: HistogramExportParams | null
+): Promise<Blob> => {
+    if (rawData && rawData.ch0 && rawData.ch0.length === rawData.width * rawData.height) {
+        const width = rawData.width;
+        const height = rawData.height;
+        const isRGB = !!(rawData.isRGB && rawData.ch1 && rawData.ch2);
+        const samplesPerPixel = isRGB ? 3 : 1;
+        const bitpix = (rawData.bitpix === 8 || rawData.bitpix === 16 || rawData.bitpix === 32 || rawData.bitpix === -32)
+            ? rawData.bitpix
+            : (rawData.bpp && rawData.bpp <= 8 ? 8 : (rawData.bpp === 32 ? 32 : 16));
+        const bitsPerSample = Math.abs(bitpix);
+        const sampleFormat = bitpix === -32 ? 3 : 1; // 3 = IEEE floating point, 1 = unsigned int
+        const bytesPerSample = bitsPerSample / 8;
+
+        const headerStr = createFitsHeader(width, height, wcs, location, true, mountPosition);
+        const lines: string[] = [];
+        for (let i = 0; i < headerStr.length; i += 80) {
+            const card = headerStr.substring(i, i + 80);
+            lines.push(card);
+            if (card.startsWith("END")) break;
+        }
+        const desc = lines.join("\r\n");
+        const descBytes = new TextEncoder().encode(desc);
+        const descLen = descBytes.length;
+
+        const headerSize = 8;
+        const numEntries = 14;
+        const ifdSize = 2 + (numEntries * 12) + 4;
+        let extraOffset = headerSize + ifdSize;
+
+        const bitsPerSampleData = isRGB ? new Uint16Array([bitsPerSample, bitsPerSample, bitsPerSample]) : null;
+        const sampleFormatData = isRGB ? new Uint16Array([sampleFormat, sampleFormat, sampleFormat]) : null;
+        const xResData = new Uint32Array([72, 1]);
+        const yResData = new Uint32Array([72, 1]);
+
+        let bitsPerSampleOffset = 0;
+        if (bitsPerSampleData) {
+            bitsPerSampleOffset = extraOffset;
+            extraOffset += bitsPerSampleData.byteLength;
+        }
+        let sampleFormatOffset = 0;
+        if (sampleFormatData) {
+            sampleFormatOffset = extraOffset;
+            extraOffset += sampleFormatData.byteLength;
+        }
+
+        if (extraOffset % 4 !== 0) extraOffset += (4 - (extraOffset % 4));
+        const xResolutionOffset = extraOffset;
+        extraOffset += xResData.byteLength;
+
+        const yResolutionOffset = extraOffset;
+        extraOffset += yResData.byteLength;
+
+        const descOffset = extraOffset;
+        extraOffset += (descLen + 1);
+
+        if (extraOffset % 4 !== 0) extraOffset += (4 - (extraOffset % 4));
+        const stripOffset = extraOffset;
+
+        const len = width * height;
+        const imageSize = len * samplesPerPixel * bytesPerSample;
+        const totalSize = stripOffset + imageSize;
+
+        const buffer = new ArrayBuffer(totalSize);
+        const view = new DataView(buffer);
+        const bytes = new Uint8Array(buffer);
+
+        view.setUint16(0, 0x4949, true);
+        view.setUint16(2, 42, true);
+        view.setUint32(4, headerSize, true);
+
+        if (bitsPerSampleData) {
+            for (let i = 0; i < bitsPerSampleData.length; i++) {
+                view.setUint16(bitsPerSampleOffset + i * 2, bitsPerSampleData[i], true);
+            }
+        }
+        if (sampleFormatData) {
+            for (let i = 0; i < sampleFormatData.length; i++) {
+                view.setUint16(sampleFormatOffset + i * 2, sampleFormatData[i], true);
+            }
+        }
+        for (let i = 0; i < xResData.length; i++) {
+            view.setUint32(xResolutionOffset + i * 4, xResData[i], true);
+            view.setUint32(yResolutionOffset + i * 4, yResData[i], true);
+        }
+        bytes.set(descBytes, descOffset);
+        bytes[descOffset + descLen] = 0;
+
+        const black = histogram?.blackPoint ?? 0;
+        const white = histogram?.whitePoint ?? (bitpix === 8 ? 255 : 65535);
+        const mid = histogram?.midPoint ?? 1.0;
+        const rMult = (histogram?.colorBalance?.r ?? 128) / 128;
+        const gMult = (histogram?.colorBalance?.g ?? 128) / 128;
+        const bMult = (histogram?.colorBalance?.b ?? 128) / 128;
+        const range = (white - black) || 1;
+        const invRange = 1.0 / range;
+        const invMid = 1.0 / (mid || 1);
+
+        const applyTone = (v: number): number => {
+            const n = v <= black ? 0 : (v >= white ? 1 : (v - black) * invRange);
+            return Math.min(1, Math.max(0, Math.pow(n, invMid)));
+        };
+
+        let ptr = stripOffset;
+        for (let i = 0; i < len; i++) {
+            const chVals = isRGB
+                ? [rawData.ch0[i] * rMult, rawData.ch1![i] * gMult, rawData.ch2![i] * bMult]
+                : [rawData.ch0[i] * rMult];
+            for (let c = 0; c < samplesPerPixel; c++) {
+                const t = applyTone(chVals[c]);
+                if (bitpix === 8) {
+                    bytes[ptr++] = Math.min(255, Math.max(0, Math.round(t * 255)));
+                } else if (bitpix === 16) {
+                    view.setUint16(ptr, Math.min(65535, Math.max(0, Math.round(t * 65535))), true);
+                    ptr += 2;
+                } else if (bitpix === 32) {
+                    view.setUint32(ptr, Math.min(4294967295, Math.max(0, Math.round(t * 4294967295))), true);
+                    ptr += 4;
+                } else {
+                    view.setFloat32(ptr, t, true);
+                    ptr += 4;
+                }
+            }
+        }
+
+        let p = headerSize;
+        view.setUint16(p, numEntries, true); p += 2;
+        p = writeIFD(view, p, 0x0100, 4, 1, width);
+        p = writeIFD(view, p, 0x0101, 4, 1, height);
+        p = writeIFD(view, p, 0x0102, 3, samplesPerPixel, isRGB ? bitsPerSampleOffset : bitsPerSample);
+        p = writeIFD(view, p, 0x0103, 3, 1, 1); // No compression
+        p = writeIFD(view, p, 0x0106, 3, 1, isRGB ? 2 : 1); // 2 = RGB, 1 = BlackIsZero
+        p = writeIFD(view, p, 0x010E, 2, descLen + 1, descOffset); // ImageDescription (ASTROTIFF Data)
+        p = writeIFD(view, p, 0x0111, 4, 1, stripOffset);
+        p = writeIFD(view, p, 0x0115, 3, 1, samplesPerPixel);
+        p = writeIFD(view, p, 0x0116, 4, 1, height);
+        p = writeIFD(view, p, 0x0117, 4, 1, imageSize);
+        p = writeIFD(view, p, 0x011A, 5, 1, xResolutionOffset);
+        p = writeIFD(view, p, 0x011B, 5, 1, yResolutionOffset);
+        p = writeIFD(view, p, 0x0128, 3, 1, 2); // Unit: Inch
+        p = writeIFD(view, p, 0x0153, 3, samplesPerPixel, isRGB ? sampleFormatOffset : sampleFormat); // SampleFormat
+
+        view.setUint32(p, 0, true);
+        return new Blob([buffer], { type: 'image/tiff' });
+    }
+
     const width = canvas.width;
     const height = canvas.height;
     const ctx = canvas.getContext('2d');

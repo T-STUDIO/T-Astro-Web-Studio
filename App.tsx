@@ -47,6 +47,11 @@ const App: React.FC = () => {
 
   const [activeView, setActiveView] = useState<View>('Planetarium');
   const [selectedObject, setSelectedObject] = useState<CelestialObject | null>(null);
+  const [centerRequest, setCenterRequest] = useState(0);
+  const handleCenterObject = (obj: CelestialObject) => {
+    setSelectedObject(obj);
+    setCenterRequest(prev => prev + 1);
+  };
   const [slewStatus, setSlewStatus] = useState<SlewStatus>('Idle');
   const [trackState, setTrackState] = useState<TrackerState>({
     isActive: false,
@@ -775,7 +780,8 @@ const App: React.FC = () => {
                         location={location}
                         isConnected={connectionStatus === 'Connected'}
                         onSlew={handleSlew}
-                        onCenter={setSelectedObject}
+                        centerRequest={centerRequest}
+                        onCenter={handleCenterObject}
                         isLiveViewActive={isLiveViewActive}
                         isVideoStreamActive={isVideoStreamActive}
                         isPreviewLoading={isPreviewLoading}
@@ -834,7 +840,7 @@ const App: React.FC = () => {
         realtimeData={null}
         onClose={() => setIsGeminiModalOpen(false)}
         onGoTo={handleSlew}
-        onCenter={setSelectedObject}
+        onCenter={handleCenterObject}
         isConnected={connectionStatus === 'Connected'}
         localSolverSettings={localSolverSettings}
       />
@@ -855,7 +861,7 @@ const App: React.FC = () => {
         isCapturing={isCapturing} 
         colorBalance={colorBalance} 
         onSwitchView={setActiveView} 
-        onCenter={setSelectedObject} 
+        onCenter={handleCenterObject} 
         onSlew={handleSlew} 
         isConnected={connectionStatus === 'Connected'}
       />

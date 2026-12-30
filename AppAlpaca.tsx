@@ -43,6 +43,11 @@ const AppAlpaca: React.FC = () => {
 
   const [activeView, setActiveView] = useState<View>('Planetarium');
   const [selectedObject, setSelectedObject] = useState<CelestialObject | null>(null);
+  const [centerRequest, setCenterRequest] = useState(0);
+  const handleCenterObject = (obj: CelestialObject) => {
+    setSelectedObject(obj);
+    setCenterRequest(prev => prev + 1);
+  };
   const [slewStatus, setSlewStatus] = useState<SlewStatus>('Idle');
   const [trackState, setTrackState] = useState<TrackerState>({
     isActive: false,
@@ -456,17 +461,7 @@ const AppAlpaca: React.FC = () => {
       if (!obj) return;
       setIsGeminiModalOpen(true); setIsGeminiLoading(true);
       try {
-          let queryName = obj.name;
-          const isGenericStar = !CELESTIAL_OBJECTS.some(o => o.name === obj.name) && 
-              (obj.name.startsWith('bg_star_') || obj.name.startsWith('server-star-') || obj.name.toLowerCase().includes('unnamed') || obj.name === 'Telescope Target');
-          
-          if (isGenericStar) {
-              const resolved = await resolveAstroData(obj, language === 'ja' ? 'ja' : 'en', localSolverSettings);
-              if (resolved && resolved.resolvedName) {
-                  queryName = resolved.resolvedName;
-              }
-          }
-          const info = await GeminiService.getObjectInfo(queryName, language, obj.id?.startsWith('anno_') || isGenericStar); 
+          const info = await GeminiService.getObjectInfo(obj.name, language); 
           setGeminiContent(info); 
       } 
       finally { setIsGeminiLoading(false); }
@@ -622,7 +617,8 @@ const AppAlpaca: React.FC = () => {
                         location={location}
                         isConnected={connectionStatus === 'Connected'}
                         onSlew={handleSlew}
-                        onCenter={setSelectedObject}
+                        centerRequest={centerRequest}
+                        onCenter={handleCenterObject}
                         isLiveViewActive={isLiveViewActive}
                         isVideoStreamActive={isVideoStreamActive}
                         isPreviewLoading={isPreviewLoading}
@@ -680,7 +676,7 @@ const AppAlpaca: React.FC = () => {
         realtimeData={null}
         onClose={() => setIsGeminiModalOpen(false)}
         onGoTo={handleSlew}
-        onCenter={setSelectedObject}
+        onCenter={handleCenterObject}
         isConnected={connectionStatus === 'Connected'}
         localSolverSettings={localSolverSettings}
       />
@@ -701,7 +697,7 @@ const AppAlpaca: React.FC = () => {
         isCapturing={isCapturing} 
         colorBalance={colorBalance} 
         onSwitchView={setActiveView} 
-        onCenter={setSelectedObject} 
+        onCenter={handleCenterObject} 
         onSlew={handleSlew} 
         isConnected={connectionStatus === 'Connected'}
       />

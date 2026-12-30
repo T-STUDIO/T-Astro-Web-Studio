@@ -218,6 +218,7 @@ export const MainView: React.FC<MainViewProps> = ({
                 captureProgress={captureProgress} 
                 selectedObject={selectedObject} 
                 onSelectObject={onSelectObject}
+                onCenter={onCenter}
                 onShowInfo={onAnnotationClick}
                 location={location}
                 localTime={localTime}

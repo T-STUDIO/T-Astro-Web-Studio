@@ -275,6 +275,7 @@ export const Planetarium = React.memo<PlanetariumProps>(({
     const [lastMousePos, setLastMousePos] = useState({ x: 0, y: 0 });
     const clickStartTimeRef = useRef(0);
     const lastClickTimeRef = useRef(0); 
+    const lastCenterRequestRef = useRef(0);
     const [cursor, setCursor] = useState('default');
     
     const lastPinchDist = useRef<number | null>(null);
@@ -730,6 +731,7 @@ export const Planetarium = React.memo<PlanetariumProps>(({
 
         const userScale = settings.starScale || 1.0; const effectiveStarScale = userScale * 0.6; const viewFov = 60 / zoom; const pixelsPerDegree = Math.min(width, height) / viewFov;
 
+        let selectedObjectRendered = false;
         const renderObject = (obj: any, isBackground: boolean) => {
             if (obj.ra === 'Dynamic' || obj.dec === 'Dynamic') return;
             const isServerStar = obj.id && obj.id.startsWith('server-star-');
@@ -761,7 +763,7 @@ export const Planetarium = React.memo<PlanetariumProps>(({
                 ctx.save(); ctx.strokeStyle = '#fbbf24'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, radius + 4, 0, Math.PI * 2); ctx.stroke();
                 ctx.globalAlpha = 0.2; ctx.fillStyle = '#fbbf24'; ctx.beginPath(); ctx.arc(p.x, p.y, radius + 8, 0, Math.PI * 2); ctx.fill(); ctx.restore();
             }
-            if (isSelected) { ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, radius + 6, 0, Math.PI * 2); ctx.stroke(); }
+            if (isSelected) { selectedObjectRendered = true; ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, radius + 6, 0, Math.PI * 2); ctx.stroke(); }
             if (isDSO) {
                 ctx.strokeStyle = color; ctx.lineWidth = 1.5;
                 if (obj.type === 'Nebula') ctx.strokeRect(p.x - radius, p.y - radius, radius * 2, radius * 2);
@@ -833,6 +835,7 @@ export const Planetarium = React.memo<PlanetariumProps>(({
 
                 const isSelected = selectedObject?.id === sat.id;
                 if (isSelected) {
+                    selectedObjectRendered = true;
                     ctx.strokeStyle = '#ef4444';
                     ctx.lineWidth = 2;
                     ctx.beginPath();
@@ -889,6 +892,7 @@ export const Planetarium = React.memo<PlanetariumProps>(({
 
                 const isSelected = selectedObject?.id === comet.id;
                 if (isSelected) {
+                    selectedObjectRendered = true;
                     ctx.strokeStyle = '#ef4444';
                     ctx.lineWidth = 2;
                     ctx.beginPath();
@@ -1015,6 +1019,7 @@ export const Planetarium = React.memo<PlanetariumProps>(({
 
                 // 選択時の赤い枠
                 if (isSelected) {
+                    selectedObjectRendered = true;
                     ctx.strokeStyle = '#ef4444';
                     ctx.lineWidth = 2;
                     ctx.beginPath();
@@ -1047,6 +1052,24 @@ export const Planetarium = React.memo<PlanetariumProps>(({
 
                 ctx.restore();
             });
+        }
+
+        if (selectedObject && !selectedObjectRendered && selectedObject.ra && selectedObject.dec && selectedObject.ra !== '---' && selectedObject.dec !== '---' && selectedObject.ra !== 'Dynamic' && selectedObject.dec !== 'Dynamic') {
+            const sRa = hmsToDegrees(selectedObject.ra);
+            const sDec = dmsToDegrees(selectedObject.dec);
+            const { alt: sAlt, az: sAz } = raDecToAzAlt(sRa, sDec, effLocation.latitude, lst);
+            if (sAlt >= -5) {
+                const sp = projectStereographic(sAlt, sAz, width, height, zoom, center, viewAlt, viewAz);
+                if (sp && sp.x >= -20 && sp.x <= width + 20 && sp.y >= -20 && sp.y <= height + 20) {
+                    ctx.save();
+                    ctx.strokeStyle = '#ef4444'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(sp.x, sp.y, 10, 0, Math.PI * 2); ctx.stroke();
+                    const sName = language === 'ja' && selectedObject.nameJa ? selectedObject.nameJa : selectedObject.name;
+                    ctx.font = 'bold 12px sans-serif'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+                    ctx.strokeStyle = 'rgba(0, 0, 0, 0.8)'; ctx.lineWidth = 3; ctx.strokeText(sName, sp.x + 14, sp.y);
+                    ctx.fillStyle = '#f87171'; ctx.fillText(sName, sp.x + 14, sp.y);
+                    ctx.restore();
+                }
+            }
         }
 
         // --- 3. 望遠鏡・画角指標の描画 ---
@@ -1344,6 +1367,11 @@ export const Planetarium = React.memo<PlanetariumProps>(({
     const handleZoomIn = () => setZoom(prev => Math.min(10, prev * 1.5));
     const handleZoomOut = () => setZoom(prev => Math.max(0.5, prev * 0.7));
     const handleReset = () => { setViewAz(0); setViewAlt(30); setZoom(60/70); };
+    const handleCenterSelected = () => {
+        if (!selectedObject || !selectedObject.ra || !selectedObject.dec || selectedObject.ra === '---' || selectedObject.dec === '---' || selectedObject.ra === 'Dynamic' || selectedObject.dec === 'Dynamic') return;
+        const lst = calculateLST(effLocation.longitude, effTime); const ra = hmsToDegrees(selectedObject.ra); const dec = dmsToDegrees(selectedObject.dec);
+        const { alt, az } = raDecToAzAlt(ra, dec, effLocation.latitude, lst); setViewAz(az); setViewAlt(alt);
+    };
 
     // Global DSS Base Map Trigger
     useEffect(() => {
@@ -1630,7 +1658,8 @@ export const Planetarium = React.memo<PlanetariumProps>(({
     }, [viewAz, viewAlt, zoom, settings.showDSS, isMini]);
 
     useEffect(() => {
-        if (centerRequest && centerRequest > 0 && selectedObject) {
+        if (centerRequest && centerRequest > lastCenterRequestRef.current && selectedObject && selectedObject.ra && selectedObject.dec && selectedObject.ra !== '---' && selectedObject.dec !== '---' && selectedObject.ra !== 'Dynamic' && selectedObject.dec !== 'Dynamic') {
+            lastCenterRequestRef.current = centerRequest;
             const lst = calculateLST(effLocation.longitude, effTime); const ra = hmsToDegrees(selectedObject.ra); const dec = dmsToDegrees(selectedObject.dec);
             const { alt, az } = raDecToAzAlt(ra, dec, effLocation.latitude, lst); setViewAz(az); setViewAlt(alt);
         }
@@ -1750,6 +1779,7 @@ export const Planetarium = React.memo<PlanetariumProps>(({
                         <button onClick={handleSearch} className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 p-1" title={t('tooltips.searchNow')}><SearchIcon className="w-3 h-3 md:w-4 md:h-4" /></button>
                     </div>
                     <div className="flex gap-1 md:gap-2 shrink-0">
+                        <Button onClick={handleCenterSelected} disabled={!selectedObject} variant="secondary" className="text-[9px] md:text-xs px-1.5 py-1 md:px-3 md:py-2 h-auto shadow-lg whitespace-nowrap" title={t('tooltips.centerView')}>{t('geminiModal.centerView')}</Button>
                         <Button onClick={() => selectedObject && onShowInfo && onShowInfo(selectedObject.name)} disabled={!selectedObject} variant="secondary" className="text-[9px] md:text-xs px-1.5 py-1 md:px-3 md:py-2 h-auto shadow-lg whitespace-nowrap" title={t('tooltips.objectInfo')}>{t('controlPanel.showObjectInfo')}</Button>
                         <Button onClick={onSlew} disabled={!isConnected || !selectedObject || slewStatus !== 'Idle'} className="text-[9px] md:text-xs px-1.5 py-1 md:px-3 md:py-2 h-auto whitespace-nowrap min-w-[55px] md:min-w-[80px] shadow-lg" title={t('tooltips.goto')}><CrosshairIcon className="w-3 h-3 md:w-4 md:h-4" />{slewStatus === 'Slewing' ? t('controlPanel.slewing') : t('controlPanel.goToTarget')}</Button>
                     </div>

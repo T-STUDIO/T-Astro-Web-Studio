@@ -18,13 +18,15 @@ import { exportFITS, exportTIFF, exportJPEG, exportPNG } from '../utils/imageExp
 import { MetadataViewer } from './MetadataViewer';
 import { CelestialObjectHUD } from './CelestialObjectHUD';
 import * as AstroService from '../services/AstroServiceSimulator';
-import { CELESTIAL_OBJECTS, CONSTELLATIONS } from '../constants';
+import { CELESTIAL_OBJECTS, CONSTELLATIONS, NGC_TO_MESSIER } from '../constants';
+import { EXTENDED_DSO_CATALOG } from '../utils/dsoCatalog';
 
 interface ImagingViewProps {
   isCapturing: boolean;
   captureProgress: { count: number, total: number };
   selectedObject: CelestialObject | null;
   onSelectObject: (object: CelestialObject | null) => void;
+  onCenter?: (object: CelestialObject) => void;
   onShowInfo: (objectName: string) => void;
   location?: LocationData | null;
   localTime?: Date | null;
@@ -67,7 +69,8 @@ export const ImagingViewSimulator: React.FC<ImagingViewProps> = ({
     isCapturing, 
     captureProgress, 
     selectedObject, 
-    onSelectObject, 
+    onSelectObject,
+    onCenter,
     onShowInfo, 
     location,
     localTime,
@@ -1046,12 +1049,24 @@ export const ImagingViewSimulator: React.FC<ImagingViewProps> = ({
                   if (dist < Math.max(hit.r * zoom, 20) && dist < minD) { minD = dist; bestHit = hit; }
               }
               if (bestHit) {
-                  const obj = bestHit.obj;
+                  const obj = { ...bestHit.obj };
                   if (solvedCalibration && solverImageDimensions && imageDimensions) {
                       const wcs = pixelToWcs(bestHit.x / (imageDimensions.width/solverImageDimensions.width), bestHit.y / (imageDimensions.height/solverImageDimensions.height), solvedCalibration, solverImageDimensions.width, solverImageDimensions.height);
                       if (wcs) { obj.ra = decimalToSexagesimal(wcs.ra / 15); obj.dec = decimalToSexagesimal(wcs.dec); }
                   }
-                  onSelectObject(obj); setIsHudOpen(true); return;
+                  const normalizeName = (s: string) => s.toUpperCase().replace(/\s+/g, '');
+                  const rawName = obj.name || '';
+                  const candidates = [normalizeName(rawName)];
+                  const ngcMatch = rawName.match(/NGC\s*(\d+)/i);
+                  if (ngcMatch && NGC_TO_MESSIER[parseInt(ngcMatch[1], 10)]) {
+                      candidates.push(normalizeName(NGC_TO_MESSIER[parseInt(ngcMatch[1], 10)]));
+                  }
+                  const matched = CELESTIAL_OBJECTS.find(o => candidates.includes(normalizeName(o.name)) || candidates.includes(normalizeName(o.id)))
+                      || EXTENDED_DSO_CATALOG.find(o => candidates.includes(normalizeName(o.name)) || candidates.includes(normalizeName(o.id)));
+                  const targetObj = matched ? { ...matched } : obj;
+                  if (onCenter) onCenter(targetObj);
+                  else onSelectObject(targetObj);
+                  setIsHudOpen(true); return;
               }
           }
           if (selectedObject) setIsHudOpen(!isHudOpen);

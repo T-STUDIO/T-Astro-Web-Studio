@@ -14,7 +14,7 @@ import { CloseIcon } from './icons/CloseIcon';
 import { HistogramIcon } from './icons/HistogramIcon';
 import { solveImageAstrometryNet, solveImageLocal, CalibrationData, SolverAnnotation } from '../services/plateSolvingService';
 import { calculateLST, hmsToDegrees, dmsToDegrees, raDecToAzAlt, calculateTransitTime, decimalToSexagesimal, pixelToWcs, projectWcsToPixel } from '../utils/coords';
-import { exportFITS, exportTIFF, exportJPEG, exportPNG } from '../utils/imageExporter';
+import { exportFITS, exportTIFF, exportJPEG, exportPNG, RawExportData, HistogramExportParams } from '../utils/imageExporter';
 import { MetadataViewer } from './MetadataViewer';
 import { CelestialObjectHUD } from './CelestialObjectHUD';
 import * as AstroService from '../services/AstroService';
@@ -212,6 +212,8 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
   const [blackPoint, setBlackPoint] = useState(0);
   const [midPoint, setMidPoint] = useState(1.0);
   const [whitePoint, setWhitePoint] = useState(255);
+  const [restoredColorBalance, setRestoredColorBalance] = useState<{ r: number, g: number, b: number } | null>(null);
+  const effectiveColorBalance = restoredColorBalance ?? colorBalance;
   const [debayerPattern, setDebayerPattern] = useState<string>('Auto');
   const [isPanelCollapsed, setIsPanelCollapsed] = useState(true); 
   const [isHudOpen, setIsHudOpen] = useState(false);
@@ -245,6 +247,7 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
     setExifBinary(null);
     setImageDimensions(null);
     setDecodeError(false);
+    setRestoredColorBalance(null);
     hasFitImageRef.current = null;
     cachedRawChannelsRef.current = null;
     
@@ -253,6 +256,31 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
         ctx?.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height);
     }
   }, []);
+
+  useEffect(() => {
+      setRestoredColorBalance(null);
+  }, [colorBalance.r, colorBalance.g, colorBalance.b]);
+
+  const resolveFitsBitDepth = useCallback((rawFits?: any): number => {
+      if (rawFits && rawFits.bpp) {
+          return rawFits.bpp;
+      }
+      if (localFitsHeaders && (localFitsHeaders.BITPIX || localFitsHeaders.BPP || localFitsHeaders.bitpix)) {
+          const bp = Math.abs(parseInt(localFitsHeaders.BITPIX || localFitsHeaders.BPP || localFitsHeaders.bitpix, 10));
+          if (bp === 8 || bp === 16 || bp === 32) return bp;
+      }
+      if (externalMetadata && (externalMetadata.BITPIX || externalMetadata.BPP || externalMetadata.bitpix || externalMetadata.bpp)) {
+          const bp = Math.abs(parseInt(externalMetadata.BITPIX || externalMetadata.BPP || externalMetadata.bitpix || externalMetadata.bpp, 10));
+          if (bp === 8 || bp === 16 || bp === 32) return bp;
+      }
+      if (loadedImageName) {
+          const ext = loadedImageName.split('.').pop()?.toLowerCase();
+          if (ext === 'fits' || ext === 'fit' || ext === 'fts' || ext === 'tiff' || ext === 'tif') {
+              return 16;
+          }
+      }
+      return 16;
+  }, [localFitsHeaders, externalMetadata, loadedImageName]);
 
   const lastActiveRef = useRef(false);
   useEffect(() => {
@@ -286,7 +314,23 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
 
       if (rawFitsData && rawFitsData !== lastProcessedFitsRef.current) {
           lastProcessedFitsRef.current = rawFitsData;
-          if (rawFitsData.ch0) {
+          const hdr = localFitsHeaders?.rawFitsData ? localFitsHeaders : (externalMetadata?.rawFitsData ? externalMetadata : (localFitsHeaders || externalMetadata));
+          const hBlk = hdr?.HISTBLK !== undefined ? Number(hdr.HISTBLK) : NaN;
+          const hWht = hdr?.HISTWHT !== undefined ? Number(hdr.HISTWHT) : NaN;
+          const hGam = hdr?.HISTGAM !== undefined ? Number(hdr.HISTGAM) : NaN;
+          const hR = hdr?.COLBALR !== undefined ? Number(hdr.COLBALR) : NaN;
+          const hG = hdr?.COLBALG !== undefined ? Number(hdr.COLBALG) : NaN;
+          const hB = hdr?.COLBALB !== undefined ? Number(hdr.COLBALB) : NaN;
+          if (Number.isFinite(hR) && Number.isFinite(hG) && Number.isFinite(hB)) {
+              setRestoredColorBalance({ r: hR, g: hG, b: hB });
+          } else {
+              setRestoredColorBalance(null);
+          }
+          if (Number.isFinite(hBlk) && Number.isFinite(hWht) && Number.isFinite(hGam)) {
+              setBlackPoint(Math.max(0, Math.min(maxVal, Math.floor(hBlk))));
+              setWhitePoint(Math.max(0, Math.min(maxVal, Math.ceil(hWht))));
+              setMidPoint(Math.max(0.1, Math.min(3.0, hGam)));
+          } else if (rawFitsData.ch0) {
               const { ch0, width, height } = rawFitsData;
               const len = width * height;
               const sampleStep = len > 500000 ? 10 : 1;
@@ -302,14 +346,8 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
               setMidPoint(1.0);
           }
       } else {
-          setBlackPoint(prev => {
-              if (bpp === 16 && prev <= 255) return 0;
-              return Math.min(prev, maxVal);
-          });
-          setWhitePoint(prev => {
-              if (bpp === 16 && prev <= 255) return maxVal;
-              return (prev === 0 || prev === 65535 || prev === 255) ? maxVal : Math.min(prev, maxVal);
-          });
+          setBlackPoint(prev => Math.min(prev, maxVal));
+          setWhitePoint(prev => (prev === 0 || prev === 65535 || prev === 255) ? maxVal : Math.min(prev, maxVal));
       }
   }, [localFitsHeaders, externalMetadata, loadedImageName]);
 
@@ -442,7 +480,7 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
   }, [showAnnotations, nativeAnnotations, solverImageDimensions, solvedCalibration, language]);
 
     const applyLutAndDraw = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number, overrideRawFits?: any) => {
-        const rMult = colorBalance.r / 128; const gMult = colorBalance.g / 128; const bMult = colorBalance.b / 128;
+        const rMult = effectiveColorBalance.r / 128; const gMult = effectiveColorBalance.g / 128; const bMult = effectiveColorBalance.b / 128;
         const len = width * height;
 
         let currentCache = cachedRawChannelsRef.current;
@@ -453,7 +491,7 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
                 ch2: overrideRawFits.ch2,
                 width,
                 height,
-                bpp: overrideRawFits.bpp || 16
+                bpp: resolveFitsBitDepth(overrideRawFits)
             };
             currentCache = cachedRawChannelsRef.current;
         }
@@ -582,7 +620,76 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
         const outImgData = new ImageData(outData, width, height);
         ctx.putImageData(outImgData, 0, 0);
         drawOverlays(ctx, width, height);
-    }, [blackPoint, whitePoint, midPoint, colorBalance, showAnnotations, drawOverlays, swapRB, showHistogram, localFitsHeaders, externalMetadata, loadedImageName]);
+    }, [blackPoint, whitePoint, midPoint, effectiveColorBalance, showAnnotations, drawOverlays, swapRB, showHistogram, localFitsHeaders, externalMetadata, loadedImageName, resolveFitsBitDepth]);
+
+    const buildCleanCanvas = useCallback((): HTMLCanvasElement | null => {
+        const cache = cachedRawChannelsRef.current;
+        if (!cache || !cache.ch0 || cache.width <= 0 || cache.height <= 0) {
+            return canvasRef.current;
+        }
+        const { ch0, ch1, ch2, width, height } = cache;
+        const len = width * height;
+        const cleanCanvas = document.createElement('canvas');
+        cleanCanvas.width = width;
+        cleanCanvas.height = height;
+        const ctx = cleanCanvas.getContext('2d');
+        if (!ctx) return null;
+
+        const rMult = effectiveColorBalance.r / 128;
+        const gMult = effectiveColorBalance.g / 128;
+        const bMult = effectiveColorBalance.b / 128;
+        const range = (whitePoint - blackPoint) || 1;
+        const invRange = 1.0 / range;
+        const invMid = 1.0 / midPoint;
+        const outData = new Uint8ClampedArray(len * 4);
+        for (let i = 0; i < len; i++) {
+            const rv = ch0[i] * rMult;
+            const gv = (ch1 ? ch1[i] : ch0[i]) * gMult;
+            const bv = (ch2 ? ch2[i] : ch0[i]) * bMult;
+
+            const nR = rv <= blackPoint ? 0 : (rv >= whitePoint ? 1 : (rv - blackPoint) * invRange);
+            const nG = gv <= blackPoint ? 0 : (gv >= whitePoint ? 1 : (gv - blackPoint) * invRange);
+            const nB = bv <= blackPoint ? 0 : (bv >= whitePoint ? 1 : (bv - blackPoint) * invRange);
+
+            outData[i * 4] = Math.min(255, Math.max(0, Math.pow(nR, invMid) * 255)) | 0;
+            outData[i * 4 + 1] = Math.min(255, Math.max(0, Math.pow(nG, invMid) * 255)) | 0;
+            outData[i * 4 + 2] = Math.min(255, Math.max(0, Math.pow(nB, invMid) * 255)) | 0;
+            outData[i * 4 + 3] = 255;
+        }
+        ctx.putImageData(new ImageData(outData, width, height), 0, 0);
+        return cleanCanvas;
+    }, [blackPoint, whitePoint, midPoint, effectiveColorBalance]);
+
+    const buildRawExportData = useCallback((): RawExportData | null => {
+        const hdr = localFitsHeaders?.rawFitsData ? localFitsHeaders : (externalMetadata?.rawFitsData ? externalMetadata : null);
+        const raw = hdr?.rawFitsData;
+        if (!raw || !raw.ch0 || !raw.width || !raw.height) return null;
+        const rawBitpix = raw.bitpix ?? (hdr?.BITPIX !== undefined ? parseInt(hdr.BITPIX, 10) : undefined);
+        const bpp = resolveFitsBitDepth(raw);
+        const bitpix = (rawBitpix === 8 || rawBitpix === 16 || rawBitpix === 32 || rawBitpix === -32)
+            ? rawBitpix
+            : (bpp <= 8 ? 8 : (bpp === 32 ? 32 : 16));
+        const isRGB = raw.isRGB !== undefined ? !!raw.isRGB : Number(hdr?.NAXIS3) === 3;
+        return {
+            ch0: raw.ch0,
+            ch1: raw.ch1 ?? null,
+            ch2: raw.ch2 ?? null,
+            width: raw.width,
+            height: raw.height,
+            bitpix,
+            bpp,
+            isRGB,
+            minVal: raw.minVal,
+            maxVal: raw.maxVal
+        };
+    }, [localFitsHeaders, externalMetadata, resolveFitsBitDepth]);
+
+    const getHistogramExportParams = useCallback((): HistogramExportParams => ({
+        blackPoint,
+        whitePoint,
+        midPoint,
+        colorBalance: effectiveColorBalance
+    }), [blackPoint, whitePoint, midPoint, effectiveColorBalance]);
 
   const renderRawFrame = useCallback((sourceBuffer: Uint8ClampedArray, width: number, height: number) => {
       if (!canvasRef.current || width <= 0 || height <= 0) return;
@@ -600,7 +707,7 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
               ch2: rawFitsData.ch2,
               width,
               height,
-              bpp: rawFitsData.bpp || 16
+              bpp: resolveFitsBitDepth(rawFitsData)
           };
       } else {
           const len = width * height;
@@ -627,7 +734,7 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
           if (!hasFitImageRef.current || hasFitImageRef.current.w !== width || hasFitImageRef.current.h !== height) fitImageToScreen(width, height);
       }
       applyLutAndDraw(ctx, width, height, externalMetadata?.rawFitsData); setDecodeError(false);
-  }, [applyLutAndDraw, fitImageToScreen, externalMetadata, swapRB]);
+  }, [applyLutAndDraw, fitImageToScreen, externalMetadata, swapRB, resolveFitsBitDepth]);
 
   const renderMjpegFrame = useCallback(async (blobOrUrl: Blob | string) => {
       if (!canvasRef.current) return;
@@ -695,7 +802,7 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
       const img = originalImageRef.current;
       canvasRef.current.width = img.naturalWidth; canvasRef.current.height = img.naturalHeight;
 
-      const rawFitsData = localFitsHeaders?.rawFitsData;
+      const rawFitsData = localFitsHeaders?.rawFitsData || externalMetadata?.rawFitsData;
       if (rawFitsData && rawFitsData.ch0 && rawFitsData.ch0.length === img.naturalWidth * img.naturalHeight) {
           cachedRawChannelsRef.current = {
               ch0: rawFitsData.ch0,
@@ -703,7 +810,7 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
               ch2: rawFitsData.ch2,
               width: img.naturalWidth,
               height: img.naturalHeight,
-              bpp: rawFitsData.bpp || 16
+              bpp: resolveFitsBitDepth(rawFitsData)
           };
       } else {
           const tempCanvas = document.createElement('canvas');
@@ -734,8 +841,8 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
           }
       }
 
-      ctx.drawImage(img, 0, 0); applyLutAndDraw(ctx, img.naturalWidth, img.naturalHeight, localFitsHeaders?.rawFitsData);
-  }, [applyLutAndDraw, localFitsHeaders, swapRB]);
+      ctx.drawImage(img, 0, 0); applyLutAndDraw(ctx, img.naturalWidth, img.naturalHeight, rawFitsData);
+  }, [applyLutAndDraw, localFitsHeaders, externalMetadata, swapRB, resolveFitsBitDepth]);
 
   useEffect(() => {
       if (externalImage) setImageTick(t => t + 1);
@@ -788,9 +895,9 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
       } else if (originalImageRef.current) {
           const img = originalImageRef.current;
           ctx.drawImage(img, 0, 0);
-          applyLutAndDraw(ctx, img.naturalWidth, img.naturalHeight, localFitsHeaders?.rawFitsData);
+          applyLutAndDraw(ctx, img.naturalWidth, img.naturalHeight, externalMetadata?.rawFitsData || localFitsHeaders?.rawFitsData);
       }
-  }, [blackPoint, whitePoint, midPoint, colorBalance, showAnnotations, swapRB, applyLutAndDraw, externalMetadata, localFitsHeaders]);
+  }, [blackPoint, whitePoint, midPoint, effectiveColorBalance, showAnnotations, swapRB, applyLutAndDraw, externalMetadata, localFitsHeaders]);
 
   useEffect(() => {
       if (!loadedImage || loadedImage === 'raw-data-available') return;
@@ -949,15 +1056,10 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
 
   const handleSolveWCS = async () => {
       if (plateSolverType === 'Remote' && !apiKey) { alert(t('autoCenter.error.apiKey')); return; }
-      let imageUrl = null;
-      const defaultFrameName = t('imagingView.capturedFrame');
-      if (!isCapturing && !isLiveViewActive && !isVideoMode && !isPreviewLoading && loadedImage && loadedImage !== 'raw-data-available' && loadedImageName !== defaultFrameName) imageUrl = loadedImage;
-      else imageUrl = canvasRef.current?.toDataURL('image/jpeg', 0.85);
+      const cleanCanvas = buildCleanCanvas();
+      let imageUrl: string | null | undefined = cleanCanvas?.toDataURL('image/jpeg', 0.85);
+      if (!imageUrl && loadedImage && loadedImage !== 'raw-data-available') imageUrl = loadedImage;
       if (!imageUrl) return;
-      if (imageUrl === canvasRef.current?.toDataURL('image/jpeg', 0.85)) { 
-        //onStopStream?.(); 
-        setLoadedImage(imageUrl); 
-        setLoadedImageName(defaultFrameName); }
 
       if (solveAbortControllerRef.current) {
           solveAbortControllerRef.current.abort();
@@ -1260,10 +1362,10 @@ export const ImagingView: React.FC<ImagingViewProps> = ({
                         </button>
                         {showSaveMenu && (
                             <div className="absolute bottom-full right-0 mb-2 bg-slate-800 rounded-lg border border-slate-600 shadow-xl overflow-hidden flex flex-col w-28 md:w-32">
-                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { if (canvasRef.current) { const mountPos = AstroService.getTelescopePosition(); const blob = exportJPEG(canvasRef.current, exifBinary, solvedCalibration, location, mountPos); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.jpg'; a.click(); } setShowSaveMenu(false); }}>JPEG</button>
-                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { if (canvasRef.current) { const mountPos = AstroService.getTelescopePosition(); const blob = await exportFITS(canvasRef.current, solvedCalibration, location, mountPos); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.fits'; a.click(); } setShowSaveMenu(false); }}>FITS</button>
-                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { if (canvasRef.current) { const mountPos = AstroService.getTelescopePosition(); const blob = await exportTIFF(canvasRef.current, solvedCalibration, location, mountPos); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.tif'; a.click(); } setShowSaveMenu(false); }}>TIFF</button>
-                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { if (canvasRef.current) { const mountPos = AstroService.getTelescopePosition(); const blob = await exportPNG(canvasRef.current, solvedCalibration, location, mountPos); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.png'; a.click(); } setShowSaveMenu(false); }}>PNG</button>
+                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { const cleanCanvas = buildCleanCanvas(); if (cleanCanvas) { const mountPos = AstroService.getTelescopePosition(); const blob = exportJPEG(cleanCanvas, exifBinary, solvedCalibration, location, mountPos); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.jpg'; a.click(); } setShowSaveMenu(false); }}>JPEG</button>
+                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { const cleanCanvas = buildCleanCanvas(); if (cleanCanvas) { const mountPos = AstroService.getTelescopePosition(); const blob = await exportFITS(cleanCanvas, solvedCalibration, location, mountPos, buildRawExportData(), getHistogramExportParams()); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.fits'; a.click(); } setShowSaveMenu(false); }}>FITS</button>
+                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { const cleanCanvas = buildCleanCanvas(); if (cleanCanvas) { const mountPos = AstroService.getTelescopePosition(); const blob = await exportTIFF(cleanCanvas, solvedCalibration, location, mountPos, buildRawExportData(), getHistogramExportParams()); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.tif'; a.click(); } setShowSaveMenu(false); }}>TIFF</button>
+                                <button className="px-3 py-2 text-xs text-left hover:bg-slate-700 text-slate-200" onClick={async () => { const cleanCanvas = buildCleanCanvas(); if (cleanCanvas) { const mountPos = AstroService.getTelescopePosition(); const blob = await exportPNG(cleanCanvas, solvedCalibration, location, mountPos); const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = 'capture.png'; a.click(); } setShowSaveMenu(false); }}>PNG</button>
                             </div>
                         )}
                     </div>

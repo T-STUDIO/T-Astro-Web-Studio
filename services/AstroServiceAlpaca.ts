@@ -566,22 +566,21 @@ export const capturePreview = async (exp: number, gain: number, offset: number, 
         const ctx = canvas.getContext('2d');
         if (!ctx) throw new Error('Could not get canvas context');
         
-        // We need the raw pixels for stacking
+        // Extract raw pixels and bit-depth metadata without discarding high-bit data
+        const rawFitsData = AlpacaImageService.extractRawFitsData(header, data);
         const url = await AlpacaImageService.convertToDisplay(header, data);
         
-        // To get the raw pixels for the stacking engine, we can draw the image to a temporary canvas
-        // or modify AlpacaImageService to return the pixels.
-        // For now, let's just trigger the callback.
-        
         if (url && imageReceivedCallback) {
-            // We'll pass a flag that raw data is available in the URL if we can't easily get the buffer here
-            // Actually, let's try to get the buffer from the canvas if possible, but convertToDisplay already does that.
-            // Let's modify this to pass the dimensions at least.
+            const effectiveBpp = rawFitsData?.bpp ?? bpp;
+            const effectiveBitpix = rawFitsData?.bitpix ?? (bpp === 16 ? 16 : (bpp === 32 ? 32 : 8));
             imageReceivedCallback(url, format, { 
-                width: w, 
-                height: h,
-                // We'll add a way for the engine to know it should use this image
-                isAlpaca: true 
+                width: rawFitsData?.width ?? w, 
+                height: rawFitsData?.height ?? h,
+                isAlpaca: true,
+                bpp: effectiveBpp,
+                BITPIX: effectiveBitpix,
+                NAXIS3: rawFitsData?.isRGB ? 3 : 1,
+                ...(rawFitsData ? { rawFitsData } : {})
             });
             addDebugLog("Image received and processed.");
         }

@@ -62,8 +62,11 @@ https://github.com/asterion-solver/asterion
 https://github.com/T-STUDIO/TSPS
 
 
-## Github Pages
+## Github Pages(for Test)
 https://t-studio.github.io/T-Astro-Web-Studio/
+
+To connect to a driver via GitHub Pages, the driver must be available locally. In the case of INDI, a WebSocket connection is also required.
+To use all features, please install this app and TSPS locally.
 
 A dialog box to obtain a "geminiAPIKey" will appear upon first launch.
 You can use the app after registering your API key. (BYOK supported.)

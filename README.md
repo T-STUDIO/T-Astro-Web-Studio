@@ -55,7 +55,10 @@ sudo apt install astrometry.net
 2.ASTAP
 https://www.hnsky.org/astap.htm
 
-3. The Astrometry & ASTAP API server to be distributed
+3.Asterion Solver
+https://github.com/asterion-solver/asterion
+
+4. The Astrometry & ASTAP & Asterion Solver API server to be distributed
 https://github.com/T-STUDIO/TSPS
 
 

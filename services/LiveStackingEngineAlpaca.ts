@@ -40,10 +40,16 @@ export class LiveStackingEngineAlpaca {
         this.isRunning = true;
         this.canvas = document.createElement('canvas');
         console.log("[LiveStackingEngineAlpaca] Started.");
+        if (astroService) {
+            astroService.startLoop(exposure, gain, offset);
+        }
     }
 
     public stop() {
         this.isRunning = false;
+        if (astroService) {
+            astroService.stopLoop();
+        }
     }
 
     public setBrightness(val: number) {
@@ -58,7 +64,7 @@ export class LiveStackingEngineAlpaca {
         this.height = 0;
     }
 
-    public async processNewFrame(dataUrl: string, metadata: any): Promise<string | null> {
+    public async processNewFrame(dataUrl: string, metadata: any): Promise<{ url: string; count: number } | null> {
         if (!this.isRunning || this.isProcessing) return null;
         this.isProcessing = true;
 
@@ -80,7 +86,7 @@ export class LiveStackingEngineAlpaca {
                     const imageData = tempCtx.getImageData(0, 0, img.width, img.height);
                     const result = this.stackRaw(imageData.data, img.width, img.height);
                     this.isProcessing = false;
-                    return result;
+                    if (result) return { url: result, count: this.count };
                 }
             }
         } catch (e) {

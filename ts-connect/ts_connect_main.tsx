@@ -20,10 +20,19 @@ import {
 const TSConnectStandalone: React.FC = () => {
     const { t } = useTranslation();
     const initialSettings = SettingsService.loadSettings();
+    const initialConnectionSettings: ConnectionSettings = initialSettings.connectionSettings.driver === 'INDI'
+        ? initialSettings.connectionSettings
+        : { ...initialSettings.connectionSettings, driver: 'INDI' };
+    if (initialSettings.connectionSettings.driver !== 'INDI') {
+        SettingsService.saveSettings({
+            ...initialSettings,
+            connectionSettings: initialConnectionSettings
+        });
+    }
 
     // Connection & Devices
     const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('Disconnected');
-    const [connectionSettings, setConnectionSettings] = useState<ConnectionSettings>(initialSettings.connectionSettings);
+    const [connectionSettings, setConnectionSettings] = useState<ConnectionSettings>(initialConnectionSettings);
     
     // Location, GPS & Time
     const [location, setLocation] = useState<LocationData | null>(initialSettings.location);

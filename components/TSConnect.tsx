@@ -284,9 +284,7 @@ export const TSConnect: React.FC<TSConnectProps> = (props) => {
                                                         title={t('tooltips.connectionDriver')}
                                                         className="w-full bg-slate-800 border border-slate-700 rounded-lg py-2 px-3 text-lg text-slate-100 outline-none focus:border-red-500 appearance-none"
                                                     >
-                                                        <option value="Simulator">Simulator</option>
                                                         <option value="INDI">INDI</option>
-                                                        <option value="Alpaca">Alpaca</option>
                                                     </select>
                                                 </div>
                                                 <div className="grid grid-cols-2 gap-4">

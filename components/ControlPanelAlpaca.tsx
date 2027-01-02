@@ -18,7 +18,7 @@ import { FocuserControlAlpaca } from './FocuserControlAlpaca';
 import { RefreshCw } from 'lucide-react';
 import * as AstroService from '../services/AstroServiceAlpaca';
 import * as GoogleDriveService from '../services/GoogleDriveService';
-import { LiveStackingEngine } from '../services/LiveStackingEngine';
+import { LiveStackingEngineAlpaca as LiveStackingEngine } from '../services/LiveStackingEngineAlpaca';
 import AlpacaDiscoveryService, { DiscoveryResult } from '../services/AlpacaDiscoveryService';
 import * as SettingsService from '../services/SettingsService';
 import { AlpacaDevice } from '../services/AlpacaClientService';

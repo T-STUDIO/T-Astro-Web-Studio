@@ -74,6 +74,8 @@ const AppAlpaca: React.FC = () => {
   const [isVideoStreamActive, setIsVideoStreamActive] = useState(false);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [isCapturing, setIsCapturing] = useState(false);
+  const isCapturingRef = useRef(false);
+  useEffect(() => { isCapturingRef.current = isCapturing; }, [isCapturing]);
   const [captureProgress, setCaptureProgress] = useState({ count: 0, total: 10 });
   
   const [latestImage, setLatestImage] = useState<string | null>(null);
@@ -253,12 +255,13 @@ const AppAlpaca: React.FC = () => {
   useEffect(() => {
     AstroService.setImageReceivedCallback(async (url, format, metadata) => {
     BroadcastService.getInstance().sendImage(url, metadata); 
-        if (isCapturing) {
-            const stackedUrl = await LiveStackingEngine.getInstance().processNewFrame(url, metadata);
-            if (stackedUrl) {
-              BroadcastService.getInstance().sendImage(stackedUrl, metadata); 
-                setLatestImage(stackedUrl);
+        if (isCapturingRef.current) {
+            const result = await LiveStackingEngine.getInstance().processNewFrame(url, metadata);
+            if (result) {
+              BroadcastService.getInstance().sendImage(result.url, metadata); 
+                setLatestImage(result.url);
                 setLatestImageFormat('jpeg');
+                setCaptureProgress(prev => ({ ...prev, count: result.count }));
                 setIsPreviewLoading(false);
                 return;
             }
@@ -378,7 +381,7 @@ const AppAlpaca: React.FC = () => {
   const handleToggleLiveView = () => {
       const targetState = !isLiveViewActive;
       stopAllImaging();
-      if (targetState) { setIsLiveViewActive(true); AstroService.startStream(); setActiveView('Imaging'); setMobileActiveTab('imaging_view'); }
+      if (targetState) { setIsLiveViewActive(true); AstroService.startStream(exposure, gain, offset); setActiveView('Imaging'); setMobileActiveTab('imaging_view'); }
   };
 
   const handleToggleVideoStream = () => {
@@ -546,7 +549,7 @@ const AppAlpaca: React.FC = () => {
                         isLiveViewActive={isLiveViewActive} onToggleLiveView={handleToggleLiveView}
                         isVideoStreamActive={isVideoStreamActive} onToggleVideoStream={handleToggleVideoStream}
                         isPreviewLoading={isPreviewLoading} onPreview={handlePreview}
-                        isCapturing={isCapturing} onStartCapture={handleStartCapture} onStopCapture={() => setIsCapturing(false)}
+                        isCapturing={isCapturing} onStartCapture={handleStartCapture} onStopCapture={() => { setIsCapturing(false); LiveStackingEngine.getInstance().stop(); }}
                         captureProgress={captureProgress}
                         latestImage={latestImage}
                         latestImageMetadata={latestImageMetadata}
